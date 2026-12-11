@@ -170,6 +170,10 @@ def build_candidates(problem: ProblemInstance,
                             continue
                         if problem.blocked_room_slots and any((room_id, sid) in problem.blocked_room_slots for sid in occ_ids):
                             continue
+                    if getattr(problem, "dynamic_constraints", None):
+                        from engine.dynamic_constraints import is_candidate_allowed_by_hard_dynamic_rules
+                        if not is_candidate_allowed_by_hard_dynamic_rules(req, occ_ids, room_id, problem):
+                            continue
                     cands.append((ts.id, occ_ids, day, room_id))
 
         # Resilience safeguard: if an over-constrained visiting window leaves 0 valid slots

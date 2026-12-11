@@ -63,6 +63,7 @@ def problem_from_dict(data: dict) -> ProblemInstance:
         blocked_slot_ids=frozenset(data.get("blocked_slot_ids", [])),
         relaxed_days=frozenset(data.get("relaxed_days", [])),
         pinned_slots={str(k): int(v) for k, v in data.get("pinned_slots", {}).items()},
+        dynamic_constraints=list(data.get("dynamic_constraints", [])),
     )
 
 
@@ -153,6 +154,8 @@ def problem_to_dict(problem: ProblemInstance) -> dict:
         data["relaxed_days"] = sorted(problem.relaxed_days)
     if problem.pinned_slots:
         data["pinned_slots"] = dict(problem.pinned_slots)
+    if problem.dynamic_constraints:
+        data["dynamic_constraints"] = list(problem.dynamic_constraints)
     return data
 
 

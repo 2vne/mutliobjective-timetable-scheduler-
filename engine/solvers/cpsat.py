@@ -637,6 +637,15 @@ def _build_model(problem: ProblemInstance) -> _BuiltModel:
     except Exception as exc:
         pass
 
+    # Apply user/AI dynamic constraints (hard rules & soft penalty terms)
+    if getattr(problem, "dynamic_constraints", None):
+        from engine.dynamic_constraints import apply_dynamic_constraints
+        dyn_soft_terms, _dyn_stats = apply_dynamic_constraints(model, problem, candidates, x)
+        if dyn_soft_terms:
+            all_dyn_terms = [t for terms in dyn_soft_terms.values() for t in terms]
+            objective_categories["dynamic"] = all_dyn_terms
+            soft_constraint_terms.update(dyn_soft_terms)
+
     # Enforce Pinned Sessions: If pinned assignments are present, lock their binary decision variables
     pinned_sessions = getattr(problem, "pinned_assignments", None) or {}
     for sid, (pinned_slot_id, pinned_room_id) in pinned_sessions.items():
@@ -653,6 +662,7 @@ def _build_model(problem: ProblemInstance) -> _BuiltModel:
 
 def _apply_baseline_objective(built: _BuiltModel) -> None:
     all_terms = [t for cat in DEFAULT_SOLVE_CATEGORIES for t in built.objective_categories[cat]]
+    all_terms.extend(built.objective_categories.get("dynamic", []))
     if all_terms:
         built.model.Minimize(sum(all_terms))
 
@@ -660,8 +670,11 @@ def _apply_baseline_objective(built: _BuiltModel) -> None:
 def _apply_weighted_objective(built: _BuiltModel, weights: dict[str, float]) -> None:
     weighted_terms = []
     for c_name, terms in built.soft_constraint_terms.items():
-        canonical_k = canonical_constraint_name(c_name)
-        w = weights.get(canonical_k, weights.get(c_name, 0.0))
+        if c_name.startswith("dynamic:"):
+            w = weights.get(c_name, 1.0)
+        else:
+            canonical_k = canonical_constraint_name(c_name)
+            w = weights.get(canonical_k, weights.get(c_name, 0.0))
         if w != 0.0:
             for t in terms:
                 weighted_terms.append(w * t)

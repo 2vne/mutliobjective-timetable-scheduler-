@@ -12,11 +12,16 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException
-from sqlmodel import Session
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlmodel import Session, select
 from webapp.auth import require_faculty
 from webapp.db import get_session
-from webapp.models_db import TimetableRun
+from webapp.models_db import (
+    DynamicConstraint,
+    DynamicConstraintPublic,
+    DynamicConstraintUpdate,
+    TimetableRun,
+)
 from engine.io_json import problem_from_dict
 from pydantic import BaseModel, Field
 
@@ -157,7 +162,319 @@ def evaluate_constraint(
         run = session.get(TimetableRun, body.run_id)
         if run and run.problem_snapshot:
             problem = problem_from_dict(run.problem_snapshot)
+    if problem is None:
+        problem = _best_effort_problem(session, None)
     return evaluate_constraint_feasibility(body.query, problem)
+
+
+# ------------------------------------------------------------------------------
+# Dynamic Natural-Language / AI Constraints CRUD & Parsing
+# ------------------------------------------------------------------------------
+class DynamicParseRequest(BaseModel):
+    text: str
+    default_hardness: str = "auto"
+    branch_ids: Optional[list[int]] = None
+    check_feasibility: bool = True
+    provider: Optional[str] = None
+    api_key: Optional[str] = None
+
+
+class DynamicSaveRequest(BaseModel):
+    text: Optional[str] = None
+    constraints: Optional[list[dict[str, Any]]] = None
+    default_hardness: str = "auto"
+    branch_id: Optional[int] = None
+    branch_ids: Optional[list[int]] = None
+    provider: Optional[str] = None
+    api_key: Optional[str] = None
+
+
+def _best_effort_problem(session: Session, branch_ids: list[int] | None) -> ProblemInstance | None:
+    try:
+        from webapp.problem_builder import build_problem_dict, spans_multiple_branches
+        qualify_ids = spans_multiple_branches(session, branch_ids)
+        data = build_problem_dict(session, branch_ids=branch_ids, qualify_ids=qualify_ids)
+        return problem_from_dict(data)
+    except Exception:
+        return None
+
+
+@router.get("/dynamic/status")
+def get_dynamic_ai_status():
+    """Return configured AI provider status (Gemini/Claude/OpenAI or offline NLP fallback)."""
+    from engine.llm_constraints import get_ai_provider_status
+    return get_ai_provider_status()
+
+
+@router.get("/dynamic", response_model=list[DynamicConstraintPublic])
+def list_dynamic_constraints(session: Session = Depends(get_session)):
+    """List all saved dynamic timetable constraints."""
+    return list(session.exec(select(DynamicConstraint).order_by(DynamicConstraint.id)).all())
+
+
+@router.post("/dynamic/parse")
+def parse_dynamic_constraints(
+    body: DynamicParseRequest,
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Parse one or more natural-language constraints using AI (or smart NLP fallback) and preview them."""
+    from engine.llm_constraints import parse_constraints_with_ai
+
+    problem = _best_effort_problem(session, body.branch_ids)
+    return parse_constraints_with_ai(
+        body.text,
+        problem=problem,
+        default_hardness=body.default_hardness,
+        provider=body.provider,
+        api_key=body.api_key,
+        check_feasibility=body.check_feasibility,
+    )
+
+
+MAX_CONSTRAINT_FILE_BYTES = 20 * 1024 * 1024
+
+
+def _persist_dynamic_rules(
+    session: Session,
+    raw_rules: list[dict[str, Any]],
+    parser_mode: str,
+    branch_id: int | None = None,
+) -> list[dict[str, Any]]:
+    from engine.dynamic_constraints import normalize_dynamic_rule
+
+    saved_rows: list[DynamicConstraint] = []
+    for r in raw_rules:
+        norm = normalize_dynamic_rule(r)
+        row = DynamicConstraint(
+            raw_text=norm.get("raw_text") or norm.get("summary") or "",
+            summary=norm.get("summary") or norm.get("raw_text") or "",
+            rule_type=norm["rule_type"],
+            hardness=norm["hardness"],
+            weight=float(norm["weight"]),
+            enabled=bool(norm.get("enabled", True)),
+            parser_mode=str(r.get("parser_mode") or parser_mode),
+            branch_id=branch_id,
+            rule_json=norm,
+        )
+        session.add(row)
+        saved_rows.append(row)
+
+    session.commit()
+    for row in saved_rows:
+        session.refresh(row)
+
+    return [DynamicConstraintPublic.model_validate(r).model_dump() for r in saved_rows]
+
+
+async def _read_uploaded_constraint_file(file: UploadFile) -> bytes:
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(data) > MAX_CONSTRAINT_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 20 MB limit.")
+    return data
+
+
+@router.post("/dynamic/parse-file")
+async def parse_dynamic_constraints_file(
+    file: UploadFile = File(...),
+    default_hardness: str = Form("auto"),
+    check_feasibility: bool = Form(True),
+    provider: Optional[str] = Form(None),
+    api_key: Optional[str] = Form(None),
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Extract text/visual content from any uploaded document (.docx, .pdf, .xlsx, .csv, .txt, image) and parse constraints with AI."""
+    from engine.llm_constraints import parse_constraints_from_file
+
+    data = await _read_uploaded_constraint_file(file)
+    problem = _best_effort_problem(session, None)
+    return parse_constraints_from_file(
+        data,
+        filename=file.filename or "uploaded_file",
+        content_type=file.content_type or "",
+        problem=problem,
+        default_hardness=default_hardness,
+        provider=provider or None,
+        api_key=api_key or None,
+        check_feasibility=check_feasibility,
+    )
+
+
+@router.post("/dynamic/upload")
+async def upload_and_save_dynamic_constraints(
+    file: UploadFile = File(...),
+    default_hardness: str = Form("auto"),
+    branch_id: Optional[int] = Form(None),
+    provider: Optional[str] = Form(None),
+    api_key: Optional[str] = Form(None),
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Extract constraints from an uploaded file via AI, verify feasibility, and save to DB."""
+    from engine.llm_constraints import parse_constraints_from_file
+
+    data = await _read_uploaded_constraint_file(file)
+    problem = _best_effort_problem(session, [branch_id] if branch_id is not None else None)
+    parsed = parse_constraints_from_file(
+        data,
+        filename=file.filename or "uploaded_file",
+        content_type=file.content_type or "",
+        problem=problem,
+        default_hardness=default_hardness,
+        provider=provider or None,
+        api_key=api_key or None,
+        check_feasibility=True,
+    )
+    raw_rules = parsed.get("constraints") or []
+    warnings = parsed.get("warnings") or []
+    if not raw_rules:
+        raise HTTPException(
+            status_code=400,
+            detail=warnings[0] if warnings else "Could not extract any valid constraints from uploaded file.",
+        )
+
+    saved = _persist_dynamic_rules(
+        session,
+        raw_rules,
+        parser_mode=parsed.get("parser_mode") or "local_nlp",
+        branch_id=branch_id,
+    )
+    return {
+        "saved": saved,
+        "extracted_text": parsed.get("extracted_text", ""),
+        "file_type": parsed.get("file_type", ""),
+        "filename": parsed.get("filename", file.filename),
+        "parser_mode": parsed.get("parser_mode"),
+        "model": parsed.get("model"),
+        "warnings": warnings,
+        "feasibility": parsed.get("feasibility"),
+    }
+
+
+@router.post("/dynamic")
+def add_dynamic_constraints(
+    body: DynamicSaveRequest,
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Parse (if `text` is supplied) and persist one or more dynamic constraints to DB."""
+    from engine.dynamic_constraints import normalize_dynamic_rule
+    from engine.llm_constraints import check_constraints_feasibility, parse_constraints_with_ai
+
+    problem = _best_effort_problem(session, body.branch_ids)
+    warnings: list[str] = []
+    parser_mode = "manual"
+    model_used = ""
+    feasibility = None
+
+    if body.constraints is not None:
+        raw_rules = [normalize_dynamic_rule(r, i) for i, r in enumerate(body.constraints)]
+        parser_mode = str((body.constraints[0] if body.constraints else {}).get("parser_mode") or "ai")
+        if raw_rules and problem is not None:
+            feasibility = check_constraints_feasibility(raw_rules, problem)
+    elif body.text and body.text.strip():
+        parsed = parse_constraints_with_ai(
+            body.text,
+            problem=problem,
+            default_hardness=body.default_hardness,
+            provider=body.provider,
+            api_key=body.api_key,
+            check_feasibility=True,
+        )
+        raw_rules = parsed.get("constraints") or []
+        warnings = parsed.get("warnings") or []
+        parser_mode = parsed.get("parser_mode") or "local_nlp"
+        model_used = parsed.get("model") or ""
+        feasibility = parsed.get("feasibility")
+    else:
+        raise HTTPException(status_code=400, detail="Provide either 'text' or 'constraints'.")
+
+    if not raw_rules:
+        raise HTTPException(
+            status_code=400,
+            detail=warnings[0] if warnings else "Could not extract any valid constraints from input.",
+        )
+
+    saved = _persist_dynamic_rules(session, raw_rules, parser_mode=parser_mode, branch_id=body.branch_id)
+    return {
+        "saved": saved,
+        "parser_mode": parser_mode,
+        "model": model_used,
+        "warnings": warnings,
+        "feasibility": feasibility,
+    }
+
+
+@router.put("/dynamic/{constraint_id}", response_model=DynamicConstraintPublic)
+def update_dynamic_constraint(
+    constraint_id: int,
+    body: DynamicConstraintUpdate,
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Toggle enabled state, hardness (hard/soft), weight, or edit rule details."""
+    row = session.get(DynamicConstraint, constraint_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Dynamic constraint not found")
+
+    if body.summary is not None:
+        row.summary = body.summary
+    if body.hardness is not None:
+        h = body.hardness.strip().lower()
+        if h not in ("hard", "soft"):
+            raise HTTPException(status_code=400, detail="hardness must be 'hard' or 'soft'")
+        row.hardness = h
+    if body.weight is not None:
+        row.weight = float(body.weight)
+    if body.enabled is not None:
+        row.enabled = bool(body.enabled)
+    if body.rule_json is not None:
+        row.rule_json = body.rule_json
+
+    # Keep rule_json synced with top-level attributes
+    rj = dict(row.rule_json or {})
+    rj["summary"] = row.summary
+    rj["hardness"] = row.hardness
+    rj["weight"] = row.weight
+    rj["enabled"] = row.enabled
+    row.rule_json = rj
+
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+@router.delete("/dynamic/{constraint_id}")
+def delete_dynamic_constraint(
+    constraint_id: int,
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Delete a saved dynamic constraint."""
+    row = session.get(DynamicConstraint, constraint_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Dynamic constraint not found")
+    session.delete(row)
+    session.commit()
+    return {"deleted": constraint_id}
+
+
+@router.delete("/dynamic")
+def clear_dynamic_constraints(
+    session: Session = Depends(get_session),
+    _: dict = Depends(require_faculty),
+):
+    """Delete all saved dynamic constraints."""
+    rows = session.exec(select(DynamicConstraint)).all()
+    count = len(rows)
+    for r in rows:
+        session.delete(r)
+    session.commit()
+    return {"cleared": count}
 
 
 # ------------------------------------------------------------------------------

@@ -208,6 +208,7 @@ class ProblemInstance:
                                                                           # expand_requirements via the
                                                                           # existing fixed_time_slot_id
                                                                           # mechanism -> no solver change
+    dynamic_constraints: list[dict] = field(default_factory=list)       # structured user/AI dynamic rules
 
     def course_by_code(self) -> dict[str, Course]:
         return {c.code: c for c in self.courses}

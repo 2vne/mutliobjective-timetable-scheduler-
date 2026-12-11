@@ -532,6 +532,8 @@ async function generate(mode = "selected", specificBranchId = null) {
     visiting_end_time: f.visiting_end_time || "16:00",
   }));
 
+  const quickDynText = $("solverQuickConstraintsInput") ? $("solverQuickConstraintsInput").value.trim() : "";
+
   const payload = {
     solver: $("solver").value,
     optimization_mode: $("optimizationMode") ? $("optimizationMode").value : "baseline",
@@ -540,6 +542,7 @@ async function generate(mode = "selected", specificBranchId = null) {
     branch_ids,
     num_candidates: numCandidates,
     visiting_faculty_overrides: visitingOverrides,
+    extra_constraints_text: quickDynText || null,
   };
 
   if (stopBtn) stopBtn.style.display = "inline-flex";
@@ -2584,8 +2587,14 @@ loadHistory();
 checkRoomAvailability();
 
 
-// ---------------------------------------------------------------- Constraint Studio Modal Controller
+// ---------------------------------------------------------------- Constraint Studio Controller
 function openConstraintStudio() {
+  if (typeof PlatformNav !== "undefined" && typeof PlatformNav.switchView === "function") {
+    PlatformNav.switchView("viewConstraints", true);
+    const dynBtn = $("cTabBtnDynamic");
+    if (dynBtn) dynBtn.click();
+    return;
+  }
   const modal = $("constraintStudioModal");
   if (modal) {
     modal.style.display = "flex";
@@ -2861,6 +2870,7 @@ async function csCreateNewVisiting() {
 
 function initConstraintStudioTabs() {
   const tabs = [
+    { btn: "cTabBtnDynamic", panel: "cTabContentDynamic" },
     { btn: "cTabBtnShifts", panel: "cTabContentShifts" },
     { btn: "cTabBtnFaculty", panel: "cTabContentFaculty" },
     { btn: "cTabBtnWeights", panel: "cTabContentWeights" },
@@ -2877,10 +2887,12 @@ function initConstraintStudioTabs() {
           b.style.borderBottomColor = x.btn === t.btn ? "#003877" : "transparent";
           b.style.color = x.btn === t.btn ? "#003877" : "#64748b";
         }
-                if (p) p.style.display = x.panel === t.panel ? "block" : "none";
+        if (p) p.style.display = x.panel === t.panel ? "block" : "none";
       });
       if (t.btn === "cTabBtnFaculty") {
         loadConstraintStudioVisitingFaculty();
+      } else if (t.btn === "cTabBtnDynamic") {
+        loadDynamicConstraints();
       }
     });
   });
@@ -2891,10 +2903,83 @@ function initConstraintStudioTabs() {
   on("cStudioCloseBottomBtn", "click", closeConstraintStudio);
   on("reloadYamlBtn", "click", loadConstraintYaml);
   on("saveConstraintsBtn", "click", saveConstraints);
-    on("refreshReadinessBtn", "click", () => checkReadiness());
+  on("refreshReadinessBtn", "click", () => checkReadiness());
   on("csBtnRefreshVisiting", "click", loadConstraintStudioVisitingFaculty);
   on("csBtnAddExistingFaculty", "click", csAddExistingVisiting);
   on("csBtnCreateNewFaculty", "click", csCreateNewVisiting);
+
+  // Dynamic AI Constraints Studio bindings
+  on("dcToggleAiCfgBtn", "click", () => {
+    const d = $("dcAiConfigDrawer");
+    if (d) d.style.display = d.style.display === "none" ? "block" : "none";
+  });
+  document.querySelectorAll(".dc-example-chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const ta = $("dcTextarea");
+      if (ta) {
+        const ex = chip.getAttribute("data-text") || "";
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n${ex}` : ex;
+        ta.focus();
+      }
+    });
+  });
+  on("dcParsePreviewBtn", "click", previewDynamicConstraints);
+  on("dcParseAndAddBtn", "click", parseAndAddDynamicConstraints);
+  on("dcConfirmSaveBtn", "click", confirmSavePreviewedConstraints);
+  on("dcDismissPreviewBtn", "click", () => {
+    if ($("dcPreviewPanel")) $("dcPreviewPanel").style.display = "none";
+    window._dcPreviewRules = [];
+  });
+  on("dcClearAllBtn", "click", clearAllDynamicConstraints);
+  initDynamicFileDropzone();
+  on("solverQuickParseAddBtn", "click", solverQuickParseAndAdd);
+  on("solverQuickUploadBtn", "click", () => {
+    const inp = $("solverQuickFileInput");
+    if (inp) inp.click();
+  });
+  const sqf = $("solverQuickFileInput");
+  if (sqf) {
+    sqf.addEventListener("change", async () => {
+      if (!sqf.files || !sqf.files.length) return;
+      const file = sqf.files[0];
+      const fb = $("solverQuickDynamicFeedback");
+      if (fb) {
+        fb.style.display = "block";
+        fb.style.background = "#eff6ff";
+        fb.style.color = "#1e3a8a";
+        fb.textContent = `Reading "${file.name}" with AI...`;
+      }
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("default_hardness", "auto");
+        const res = await fetch("/api/constraints/dynamic/upload", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Upload failed");
+        const saved = data.saved || [];
+        if (fb) {
+          fb.style.background = "#dcfce7";
+          fb.style.color = "#15803d";
+          fb.innerHTML = `<b>Included ${saved.length} rule(s) from ${esc(file.name)}:</b> ${saved.map(s => esc(s.summary)).join(" &bull; ")}`;
+        }
+        await loadDynamicConstraints();
+        showToast(`Added ${saved.length} constraint(s) from ${file.name}`, "success");
+      } catch (e) {
+        if (fb) {
+          fb.style.background = "#fee2e2";
+          fb.style.color = "#b91c1c";
+          fb.textContent = "Upload error: " + e.message;
+        }
+      } finally {
+        sqf.value = "";
+      }
+    });
+  }
+  on("solverOpenDynamicStudioBtn", "click", () => {
+    if (typeof PlatformNav !== "undefined") PlatformNav.switchView("viewConstraints", true);
+    const btn = $("cTabBtnDynamic");
+    if (btn) btn.click();
+  });
 
   // Slider bindings
   ["wStudentGap", "wFacultyGap", "wRoomChange", "wDaySpan"].forEach(w => {
@@ -2902,6 +2987,495 @@ function initConstraintStudioTabs() {
     const val = $(w + "Val");
     if (slider && val) slider.addEventListener("input", () => { val.textContent = slider.value; });
   });
+}
+
+// ---------------------------------------------------------------- AI Dynamic Constraints Controller
+window._dcPreviewRules = [];
+
+function _dcAiCredentials() {
+  const prov = $("dcAiProviderSelect") ? $("dcAiProviderSelect").value : "";
+  const key = $("dcAiApiKeyInput") ? $("dcAiApiKeyInput").value.trim() : "";
+  return { provider: prov || null, api_key: key || null };
+}
+
+function _formatRuleTags(rule) {
+  const r = rule.rule_json || rule;
+  const tags = [];
+  const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  if (r.rule_type) tags.push(r.rule_type.replace(/_rule$/, "").replace(/_/g, " "));
+  if (r.faculty_id) tags.push(`Faculty: ${r.faculty_id}`);
+  if (r.course_code) tags.push(`Course: ${r.course_code}`);
+  if (r.course_codes && r.course_codes.length) tags.push(`Courses: ${r.course_codes.join(", ")}`);
+  if (r.division_id) tags.push(`Div: ${r.division_id}`);
+  if (r.room_id) tags.push(`Room: ${r.room_id}`);
+  if (r.session_type && r.session_type !== "all") tags.push(r.session_type);
+  if (r.days && r.days.length) tags.push(`Days: ${r.days.map(d => dayNames[d] || d).join(", ")}`);
+  if (r.day !== null && r.day !== undefined) tags.push(`Day: ${dayNames[r.day] || r.day}`);
+  if (r.start_time || r.end_time) tags.push(`Time: ${r.start_time || "08:00"}-${r.end_time || "18:00"}`);
+  if (r.periods && r.periods.length) tags.push(`Periods: ${r.periods.join(", ")}`);
+  if (r.metric) tags.push(`${r.metric}: ${r.value}`);
+  return tags.map(t => `<span style="background:#f1f5f9; color:#334155; padding:2px 7px; border-radius:6px; font-size:11px; font-weight:600;">${esc(t)}</span>`).join(" ");
+}
+
+async function loadDynamicAiStatus() {
+  const badge = $("dcAiStatusBadge");
+  if (!badge) return;
+  try {
+    const res = await fetch("/api/constraints/dynamic/status");
+    if (!res.ok) return;
+    const st = await res.json();
+    if (st.available) {
+      badge.style.background = "#dcfce7";
+      badge.style.color = "#15803d";
+      badge.textContent = `AI Ready: ${st.provider.toUpperCase()} (${st.model})`;
+    } else {
+      badge.style.background = "#e0f2fe";
+      badge.style.color = "#0369a1";
+      badge.textContent = "Smart NLP Parser Active (Add API Key for LLM)";
+    }
+  } catch (e) {
+    console.warn("AI status check failed:", e);
+  }
+}
+
+async function loadDynamicConstraints() {
+  const listEl = $("dcActiveList");
+  const countEl = $("dcActiveCount");
+  const tabBadge = $("dcTabBadge");
+  const solverBadge = $("solverDynamicCountBadge");
+  const clearBtn = $("dcClearAllBtn");
+  try {
+    const res = await fetch("/api/constraints/dynamic");
+    if (!res.ok) return;
+    const rows = await res.json();
+    const activeCount = rows.filter(r => r.enabled).length;
+
+    if (countEl) countEl.textContent = String(activeCount);
+    if (tabBadge) tabBadge.textContent = String(activeCount);
+    if (solverBadge) {
+      solverBadge.textContent = `${activeCount} active`;
+      solverBadge.style.background = activeCount > 0 ? "#dcfce7" : "#e0f2fe";
+      solverBadge.style.color = activeCount > 0 ? "#15803d" : "#0369a1";
+    }
+    if (clearBtn) clearBtn.style.display = rows.length > 0 ? "inline-block" : "none";
+
+    if (!listEl) return;
+    if (rows.length === 0) {
+      listEl.innerHTML = `<div style="padding:16px; text-align:center; color:#64748b; font-size:12.5px; background:#f8fafc; border-radius:8px; border:1px dashed #cbd5e1;">
+        No custom constraints added yet. Type one or more rules in the text area above and click <b>AI Read &amp; Include in Timetable</b>.
+      </div>`;
+      return;
+    }
+
+    listEl.innerHTML = rows.map(row => {
+      const isHard = row.hardness === "hard";
+      const pillBg = isHard ? "#fee2e2" : "#fef3c7";
+      const pillCol = isHard ? "#b91c1c" : "#92400e";
+      const opacity = row.enabled ? "1" : "0.55";
+      return `
+        <div style="border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; background:#fff; opacity:${opacity}; display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+          <div style="display:flex; align-items:flex-start; gap:10px; flex:1;">
+            <input type="checkbox" ${row.enabled ? "checked" : ""} onchange="window.dcToggleEnabled(${row.id}, this.checked)" style="margin-top:4px; cursor:pointer; width:15px; height:15px;">
+            <div style="flex:1;">
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                <span style="font-weight:700; font-size:13px; color:#0f172a;">${esc(row.summary || row.raw_text)}</span>
+                <button type="button" onclick="window.dcToggleHardness(${row.id}, '${row.hardness}')" title="Click to toggle Hard / Soft" style="background:${pillBg}; color:${pillCol}; border:none; border-radius:10px; padding:2px 8px; font-size:10.5px; font-weight:800; cursor:pointer; text-transform:uppercase;">${esc(row.hardness)}</button>
+                <span style="background:#e2e8f0; color:#475569; border-radius:10px; padding:2px 7px; font-size:10px; font-weight:700;">${esc(row.parser_mode || "ai")}</span>
+              </div>
+              ${row.raw_text && row.raw_text !== row.summary ? `<div style="font-size:11.5px; color:#64748b; font-style:italic; margin-bottom:5px;">"${esc(row.raw_text)}"</div>` : ""}
+              <div style="display:flex; flex-wrap:wrap; gap:4px;">${_formatRuleTags(row)}</div>
+            </div>
+          </div>
+          <button type="button" class="action-btn-del" style="font-size:11px; padding:4px 9px;" onclick="window.dcDeleteRule(${row.id})">Delete</button>
+        </div>
+      `;
+    }).join("");
+  } catch (e) {
+    console.error("Failed to load dynamic constraints:", e);
+  }
+}
+
+function _renderDynamicPreviewResponse(data) {
+  window._dcPreviewRules = data.constraints || [];
+  const panel = $("dcPreviewPanel");
+  const tag = $("dcPreviewEngineTag");
+  const feasEl = $("dcFeasibilityBanner");
+  const warnEl = $("dcWarningsList");
+  const itemsEl = $("dcPreviewItems");
+
+  if (panel) panel.style.display = "block";
+  if (tag) tag.textContent = `Parsed by ${data.model || data.parser_mode}` + (data.filename ? ` from ${data.filename}` : "");
+
+  if (feasEl && data.feasibility) {
+    const f = data.feasibility;
+    feasEl.style.display = "block";
+    feasEl.style.background = f.feasible ? "#dcfce7" : "#fee2e2";
+    feasEl.style.color = f.feasible ? "#15803d" : "#b91c1c";
+    feasEl.innerHTML = `<b>Feasibility (${f.feasibility_score}/100):</b> ${esc(f.explanation)}`;
+  } else if (feasEl) {
+    feasEl.style.display = "none";
+  }
+
+  if (warnEl) {
+    if (data.warnings && data.warnings.length) {
+      warnEl.style.display = "block";
+      warnEl.innerHTML = data.warnings.map(w => `<div>• ${esc(w)}</div>`).join("");
+    } else {
+      warnEl.style.display = "none";
+    }
+  }
+
+  if (itemsEl) {
+    if (window._dcPreviewRules.length === 0) {
+      itemsEl.innerHTML = `<div style="color:#b91c1c; font-size:12.5px;">No rules could be extracted. Try specifying a faculty code (e.g. NM), course code (e.g. DS), room (e.g. L2), or division (e.g. SY D1) with a day or time.</div>`;
+    } else {
+      itemsEl.innerHTML = window._dcPreviewRules.map((r, i) => `
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; display:flex; align-items:flex-start; gap:10px;">
+          <input type="checkbox" class="dc-preview-check" data-idx="${i}" checked style="margin-top:4px; cursor:pointer;">
+          <div style="flex:1;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <span style="font-weight:700; font-size:13px; color:#0f172a;">${esc(r.summary || r.raw_text)}</span>
+              <select class="dc-preview-hardness" data-idx="${i}" style="font-size:11px; font-weight:700; padding:2px 6px; border-radius:6px; border:1px solid #cbd5e1;">
+                <option value="hard" ${r.hardness === "hard" ? "selected" : ""}>HARD</option>
+                <option value="soft" ${r.hardness === "soft" ? "selected" : ""}>SOFT</option>
+              </select>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:4px;">${_formatRuleTags(r)}</div>
+          </div>
+        </div>
+      `).join("");
+    }
+  }
+}
+
+function initDynamicFileDropzone() {
+  const dropZone = $("dcDropZone");
+  const fileInput = $("dcFileInput");
+  const browseBtn = $("dcBrowseFileBtn");
+  const uploadDirectBtn = $("dcUploadDirectBtn");
+  if (!dropZone || !fileInput) return;
+
+  window._dcSelectedFile = null;
+
+  const openPicker = (e) => {
+    if (e && (e.target === uploadDirectBtn)) return;
+    fileInput.click();
+  };
+  dropZone.addEventListener("click", (e) => {
+    if (e.target === browseBtn || e.target === uploadDirectBtn) return;
+    openPicker(e);
+  });
+  if (browseBtn) browseBtn.addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+
+  dropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropZone.style.background = "#dbeafe";
+    dropZone.style.borderColor = "#2563eb";
+  });
+  dropZone.addEventListener("dragleave", () => {
+    dropZone.style.background = "#eff6ff";
+    dropZone.style.borderColor = "#60a5fa";
+  });
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.style.background = "#eff6ff";
+    dropZone.style.borderColor = "#60a5fa";
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleSelectedConstraintFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files && fileInput.files.length > 0) {
+      handleSelectedConstraintFile(fileInput.files[0]);
+    }
+  });
+
+  if (uploadDirectBtn) {
+    uploadDirectBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!window._dcSelectedFile) return;
+      await uploadAndSaveConstraintFile(window._dcSelectedFile);
+    });
+  }
+}
+
+async function handleSelectedConstraintFile(file) {
+  window._dcSelectedFile = file;
+  const statusText = $("dcFileStatusText");
+  const uploadDirectBtn = $("dcUploadDirectBtn");
+  if (statusText) statusText.textContent = `Reading "${file.name}" (${Math.max(1, Math.round(file.size / 1024))} KB) with AI...`;
+  if (uploadDirectBtn) uploadDirectBtn.style.display = "inline-block";
+
+  try {
+    const creds = _dcAiCredentials();
+    const form = new FormData();
+    form.append("file", file);
+    form.append("default_hardness", $("dcHardnessSelect") ? $("dcHardnessSelect").value : "auto");
+    form.append("check_feasibility", "true");
+    if (creds.provider) form.append("provider", creds.provider);
+    if (creds.api_key) form.append("api_key", creds.api_key);
+
+    const res = await fetch("/api/constraints/dynamic/parse-file", {
+      method: "POST",
+      body: form,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "File extraction failed");
+
+    if (data.extracted_text && $("dcTextarea")) {
+      $("dcTextarea").value = data.extracted_text;
+    }
+    _renderDynamicPreviewResponse(data);
+    const count = (data.constraints || []).length;
+    if (statusText) {
+      statusText.textContent = `Loaded "${file.name}" (${data.file_type || "file"}) — AI extracted ${count} constraint(s). Review below or click Include.`;
+    }
+    if (count > 0) {
+      showToast(`AI read ${count} constraint(s) from ${file.name}`, "success");
+    } else {
+      showToast(`Extracted text from ${file.name}; check preview warnings`, "warning");
+    }
+  } catch (e) {
+    if (statusText) statusText.textContent = `Error reading "${file.name}": ${e.message}`;
+    showToast("File read error: " + e.message, "error");
+  }
+}
+
+function _resetDynamicFileDropzone() {
+  if ($("dcFileStatusText")) {
+    $("dcFileStatusText").textContent = "Drag & drop a file here or click to browse — AI will extract and parse all constraints automatically";
+  }
+  if ($("dcUploadDirectBtn")) $("dcUploadDirectBtn").style.display = "none";
+  if ($("dcFileInput")) $("dcFileInput").value = "";
+  window._dcSelectedFile = null;
+}
+
+async function uploadAndSaveConstraintFile(file) {
+  const uploadDirectBtn = $("dcUploadDirectBtn");
+  if (uploadDirectBtn) { uploadDirectBtn.disabled = true; uploadDirectBtn.textContent = "Uploading..."; }
+  try {
+    const creds = _dcAiCredentials();
+    const form = new FormData();
+    form.append("file", file);
+    form.append("default_hardness", $("dcHardnessSelect") ? $("dcHardnessSelect").value : "auto");
+    if (creds.provider) form.append("provider", creds.provider);
+    if (creds.api_key) form.append("api_key", creds.api_key);
+
+    const res = await fetch("/api/constraints/dynamic/upload", {
+      method: "POST",
+      body: form,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Upload failed");
+
+    showToast(`Added ${(data.saved || []).length} constraint(s) from ${file.name}!`, "success");
+    if ($("dcTextarea")) $("dcTextarea").value = "";
+    if ($("dcPreviewPanel")) $("dcPreviewPanel").style.display = "none";
+    _resetDynamicFileDropzone();
+    await loadDynamicConstraints();
+  } catch (e) {
+    showToast("Upload failed: " + e.message, "error");
+  } finally {
+    if (uploadDirectBtn) { uploadDirectBtn.disabled = false; uploadDirectBtn.textContent = "Upload & Include"; }
+  }
+}
+
+async function previewDynamicConstraints() {
+  const ta = $("dcTextarea");
+  const text = ta ? ta.value.trim() : "";
+  if (!text) {
+    showToast("Please type at least one constraint in the text area.", "warning");
+    return;
+  }
+  const btn = $("dcParsePreviewBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Reading with AI..."; }
+
+  try {
+    const creds = _dcAiCredentials();
+    const res = await fetch("/api/constraints/dynamic/parse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        default_hardness: $("dcHardnessSelect") ? $("dcHardnessSelect").value : "auto",
+        check_feasibility: true,
+        provider: creds.provider,
+        api_key: creds.api_key,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Parse failed");
+
+    _renderDynamicPreviewResponse(data);
+  } catch (e) {
+    showToast("AI parse error: " + e.message, "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "AI Parse & Preview"; }
+  }
+}
+
+async function confirmSavePreviewedConstraints() {
+  const rules = window._dcPreviewRules || [];
+  const selected = [];
+  document.querySelectorAll(".dc-preview-check").forEach(cb => {
+    if (cb.checked) {
+      const idx = parseInt(cb.getAttribute("data-idx"));
+      const rule = { ...rules[idx] };
+      const sel = document.querySelector(`.dc-preview-hardness[data-idx="${idx}"]`);
+      if (sel) rule.hardness = sel.value;
+      selected.push(rule);
+    }
+  });
+  if (selected.length === 0) {
+    showToast("Select at least one constraint to include.", "warning");
+    return;
+  }
+  try {
+    const res = await fetch("/api/constraints/dynamic", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ constraints: selected }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Save failed");
+    showToast(`Added ${data.saved.length} dynamic constraint(s) to timetable!`, "success");
+    if ($("dcTextarea")) $("dcTextarea").value = "";
+    if ($("dcPreviewPanel")) $("dcPreviewPanel").style.display = "none";
+    _resetDynamicFileDropzone();
+    window._dcPreviewRules = [];
+    await loadDynamicConstraints();
+  } catch (e) {
+    showToast("Failed to save constraints: " + e.message, "error");
+  }
+}
+
+async function parseAndAddDynamicConstraints() {
+  const ta = $("dcTextarea");
+  const text = ta ? ta.value.trim() : "";
+  if (!text) {
+    showToast("Please type at least one constraint in the text area.", "warning");
+    return;
+  }
+  const btn = $("dcParseAndAddBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Reading & Saving..."; }
+  try {
+    const creds = _dcAiCredentials();
+    const res = await fetch("/api/constraints/dynamic", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        default_hardness: $("dcHardnessSelect") ? $("dcHardnessSelect").value : "auto",
+        provider: creds.provider,
+        api_key: creds.api_key,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not parse constraints");
+
+    const count = (data.saved || []).length;
+    const feasMsg = data.feasibility ? ` (${data.feasibility.explanation})` : "";
+    showToast(`Included ${count} constraint(s)${feasMsg}`, "success");
+    if (ta) ta.value = "";
+    if ($("dcPreviewPanel")) $("dcPreviewPanel").style.display = "none";
+    await loadDynamicConstraints();
+  } catch (e) {
+    showToast("Error: " + e.message, "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "AI Read & Include in Timetable"; }
+  }
+}
+
+async function solverQuickParseAndAdd() {
+  const ta = $("solverQuickConstraintsInput");
+  const fb = $("solverQuickDynamicFeedback");
+  const text = ta ? ta.value.trim() : "";
+  if (!text) {
+    showToast("Type one or more constraints first.", "warning");
+    return;
+  }
+  const btn = $("solverQuickParseAddBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Reading..."; }
+  try {
+    const res = await fetch("/api/constraints/dynamic", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, default_hardness: "auto" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Parse failed");
+
+    const saved = data.saved || [];
+    if (fb) {
+      fb.style.display = "block";
+      const ok = !data.feasibility || data.feasibility.feasible;
+      fb.style.background = ok ? "#dcfce7" : "#fef3c7";
+      fb.style.color = ok ? "#15803d" : "#92400e";
+      fb.innerHTML = `<b>Included ${saved.length} rule(s):</b> ${saved.map(s => esc(s.summary)).join(" &bull; ")}`
+        + (data.feasibility ? `<div style="margin-top:3px;">${esc(data.feasibility.explanation)}</div>` : "");
+    }
+    if (ta) ta.value = "";
+    await loadDynamicConstraints();
+    showToast(`Added ${saved.length} custom constraint(s)`, "success");
+  } catch (e) {
+    if (fb) {
+      fb.style.display = "block";
+      fb.style.background = "#fee2e2";
+      fb.style.color = "#b91c1c";
+      fb.textContent = "Error: " + e.message;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "AI Parse & Include"; }
+  }
+}
+
+window.dcToggleEnabled = async function(id, enabled) {
+  try {
+    await fetch(`/api/constraints/dynamic/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    await loadDynamicConstraints();
+  } catch (e) {
+    showToast("Update failed: " + e.message, "error");
+  }
+};
+
+window.dcToggleHardness = async function(id, current) {
+  const next = current === "hard" ? "soft" : "hard";
+  try {
+    await fetch(`/api/constraints/dynamic/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hardness: next }),
+    });
+    showToast(`Switched rule to ${next.toUpperCase()}`, "info");
+    await loadDynamicConstraints();
+  } catch (e) {
+    showToast("Update failed: " + e.message, "error");
+  }
+};
+
+window.dcDeleteRule = async function(id) {
+  try {
+    await fetch(`/api/constraints/dynamic/${id}`, { method: "DELETE" });
+    await loadDynamicConstraints();
+    showToast("Constraint removed", "info");
+  } catch (e) {
+    showToast("Delete failed: " + e.message, "error");
+  }
+};
+
+async function clearAllDynamicConstraints() {
+  try {
+    await fetch("/api/constraints/dynamic", { method: "DELETE" });
+    await loadDynamicConstraints();
+    showToast("Cleared all custom constraints", "info");
+  } catch (e) {
+    showToast("Clear failed: " + e.message, "error");
+  }
 }
 
 // ---------------------------------------------------------------- Budget Pills (Tab 3)
@@ -3622,9 +4196,12 @@ const PlatformNav = (function () {
       }
     } else if (viewId === "viewSolver") {
       loadHistory();
+      if (typeof loadDynamicConstraints === "function") loadDynamicConstraints();
       const solverEl = $("solver");
       if (solverEl) solverEl.value = "cpsat";
     } else if (viewId === "viewConstraints") {
+      if (typeof loadDynamicAiStatus === "function") loadDynamicAiStatus();
+      if (typeof loadDynamicConstraints === "function") loadDynamicConstraints();
       if (typeof loadConstraintConfig === "function") loadConstraintConfig();
       if (typeof loadConstraintYaml === "function") loadConstraintYaml();
     } else if (viewId === "viewDataStudio") {
@@ -3843,6 +4420,8 @@ async function triggerCCGenerate(overrideSolver, overrideOptMode) {
 // ---------------------------------------------------------------- Master Initialization
 function initializePlatform() {
   initConstraintStudioTabs();
+  if (typeof loadDynamicAiStatus === "function") loadDynamicAiStatus();
+  if (typeof loadDynamicConstraints === "function") loadDynamicConstraints();
   initBudgetPills();
   initAvailabilityDrawer();
   PlatformNav.init();

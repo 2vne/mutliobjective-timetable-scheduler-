@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 
 from engine.io_json import problem_from_dict
 from engine.models import ProblemInstance
-from webapp.models_db import Allocation, Branch, Course, Division, Faculty, Room, SlotTemplate
+from webapp.models_db import Allocation, Branch, Course, Division, DynamicConstraint, Faculty, Room, SlotTemplate
 
 
 # Separator for branch-qualified engine ids (see `qualify` below). Chosen because no seeded
@@ -235,7 +235,25 @@ def build_problem_dict(session: Session, branch_ids: list[int] | None = None,
         branch_stmt = branch_stmt.where(Branch.id.in_(branch_ids))
     relaxed_days = sorted({d for b in session.exec(branch_stmt).all() for d in (b.relaxed_days or [])})
 
-    return {
+    dyn_rows = session.exec(select(DynamicConstraint).where(DynamicConstraint.enabled == True).order_by(DynamicConstraint.id)).all()
+    dynamic_constraints: list[dict] = []
+    covered_branch_set = set(branch_ids) if branch_ids is not None else None
+    for row in dyn_rows:
+        if covered_branch_set is not None and row.branch_id is not None and row.branch_id not in covered_branch_set:
+            continue
+        rule = dict(row.rule_json or {})
+        rule.update({
+            "id": f"dc_{row.id}",
+            "raw_text": row.raw_text,
+            "summary": row.summary or row.raw_text,
+            "rule_type": row.rule_type,
+            "hardness": row.hardness,
+            "weight": row.weight,
+            "enabled": row.enabled,
+        })
+        dynamic_constraints.append(rule)
+
+    out = {
         "time_slots": time_slots,
         "rooms": rooms,
         "faculty": faculty,
@@ -246,6 +264,9 @@ def build_problem_dict(session: Session, branch_ids: list[int] | None = None,
         "special_sessions": [],
         "relaxed_days": relaxed_days,
     }
+    if dynamic_constraints:
+        out["dynamic_constraints"] = dynamic_constraints
+    return out
 
 
 def readiness(

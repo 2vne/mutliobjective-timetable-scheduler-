@@ -438,3 +438,35 @@ class ManualEdit(SQLModel, table=True):
     edited_by_faculty_id: Optional[int] = None   # DB Faculty.id (int PK) - not the engine code
     status: str = "active"                        # "active" | "reverted"
     created_at: datetime = Field(default_factory=utc_now)
+
+
+# --------------------------------------------------------------------------- dynamic_constraint (AI + Textarea)
+class DynamicConstraintBase(SQLModel):
+    raw_text: str
+    summary: str = ""
+    rule_type: str = "faculty_time_rule"
+    hardness: str = "hard"          # "hard" | "soft"
+    weight: float = 250.0
+    enabled: bool = True
+    parser_mode: str = "local_nlp"  # "gemini" | "anthropic" | "openai" | "local_nlp"
+    branch_id: Optional[int] = Field(default=None, foreign_key="branch.id")
+
+
+class DynamicConstraint(DynamicConstraintBase, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    rule_json: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class DynamicConstraintPublic(DynamicConstraintBase):
+    id: int
+    rule_json: dict = {}
+    created_at: datetime
+
+
+class DynamicConstraintUpdate(SQLModel):
+    summary: Optional[str] = None
+    hardness: Optional[str] = None
+    weight: Optional[float] = None
+    enabled: Optional[bool] = None
+    rule_json: Optional[dict] = None

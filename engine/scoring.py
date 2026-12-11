@@ -482,6 +482,17 @@ def score(solution: Solution, problem: ProblemInstance) -> ScoreResult:
     details = {k: int(round(v)) for k, v in soft.items()}
     details.update({f"hard:{k}": v for k, v in hard_breakdown.items()})
 
+    # Evaluate dynamic user/AI constraints
+    if getattr(problem, "dynamic_constraints", None):
+        from engine.dynamic_constraints import evaluate_dynamic_constraints
+        dyn_hard, dyn_soft = evaluate_dynamic_constraints(solution, problem)
+        for label, count in dyn_hard.items():
+            hard_add(label, count)
+            details[f"hard:{label}"] = count
+        for label, (count, weight) in dyn_soft.items():
+            soft_cost += weight * count
+            details[label] = count
+
     # Record academic policy audit metrics without mutating universal hard feasibility
     try:
         from webapp.routers.constraints import evaluate_academic_violations

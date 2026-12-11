@@ -705,6 +705,29 @@
         </button>
       </div>
 
+      <!-- Quick AI Dynamic Constraints Panel inside Solver Console -->
+      <div id="solverQuickDynamicBox" style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:10px; padding:14px 16px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-weight:700; font-size:13.5px; color:#0f172a;">Custom Dynamic Constraints (AI)</span>
+            <span id="solverDynamicCountBadge" class="badge" style="background:#e0f2fe; color:#0369a1; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">0 active</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button type="button" id="solverOpenDynamicStudioBtn" class="secondary" style="font-size:11.5px; padding:4px 10px; border-radius:6px; cursor:pointer; font-weight:600;">Manage All in Studio</button>
+          </div>
+        </div>
+        <textarea id="solverQuickConstraintsInput" rows="3" placeholder="Type 1 or more constraints here (one per line) and AI will read &amp; include them on solve, e.g.:&#10;1. Prof. NM should not have any classes on Friday after 2 PM&#10;2. Schedule DS theory lectures before 12 PM&#10;3. Lab L2 is unavailable on Wednesday morning" style="width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid #cbd5e1; font-size:12.5px; font-family:inherit; resize:vertical; background:#fff; color:#0f172a;"></textarea>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px;">
+          <span id="solverQuickDynamicHint" style="font-size:11.5px; color:#64748b;">Typed constraints or uploaded docs are parsed by AI and enforced automatically when you generate.</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input type="file" id="solverQuickFileInput" style="display:none;">
+            <button type="button" id="solverQuickUploadBtn" class="secondary" style="font-size:12px; padding:6px 12px; border-radius:6px; font-weight:700; cursor:pointer; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd;">Upload Word / File</button>
+            <button type="button" id="solverQuickParseAddBtn" class="secondary" style="font-size:12px; padding:6px 14px; border-radius:6px; font-weight:700; cursor:pointer; background:#0f766e; color:#fff; border:none;">AI Parse &amp; Include</button>
+          </div>
+        </div>
+        <div id="solverQuickDynamicFeedback" style="display:none; margin-top:8px; font-size:12px; padding:8px 10px; border-radius:6px;"></div>
+      </div>
+
       <!-- Live Telemetry Progress Bar & Terminal Feed -->
       <div id="solverTelemetryPanel">
         <div id="solverProgressBarWrap" style="background:#e2e8f0; border-radius:8px; height:12px; overflow:hidden; margin-bottom:8px; display:none;">
@@ -861,22 +884,127 @@
         </div>
 
         <!-- Mode Toggle & Save Buttons -->
-        <div style="display:flex; align-items:center; gap:8px;">
-          <button type="button" class="tab-btn active" id="cTabBtnShifts" style="padding:7px 12px; border-radius:6px; font-weight:700; cursor:pointer;">Year Shifts</button>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="tab-btn active" id="cTabBtnDynamic" style="padding:7px 12px; border-radius:6px; font-weight:700; cursor:pointer;">AI Dynamic Rules <span id="dcTabBadge" style="background:#003877; color:#fff; font-size:10.5px; padding:1px 6px; border-radius:10px; margin-left:4px;">0</span></button>
+          <button type="button" class="tab-btn" id="cTabBtnShifts" style="padding:7px 12px; border-radius:6px; font-weight:600; cursor:pointer;">Year Shifts</button>
           <button type="button" class="tab-btn" id="cTabBtnFaculty" style="padding:7px 12px; border-radius:6px; font-weight:600; cursor:pointer;">Visiting Faculty</button>
           <button type="button" class="tab-btn" id="cTabBtnWeights" style="padding:7px 12px; border-radius:6px; font-weight:600; cursor:pointer;">Penalty Weights</button>
           <button type="button" class="tab-btn" id="cTabBtnYaml" style="padding:7px 12px; border-radius:6px; font-weight:600; cursor:pointer;">Raw YAML</button>
           <button type="button" id="saveConstraintsBtn" style="background:linear-gradient(135deg, #003877, #1e40af); color:#fff; font-weight:700; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            <span>Save &amp; Validate</span>
+            <span>Save &amp; Validate YAML</span>
           </button>
         </div>
       </div>
 
       <div id="cStudioAlert" style="display:none; padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px;"></div>
 
+      <!-- Tab 0: AI Dynamic Natural-Language Constraints -->
+      <div id="cTabContentDynamic" class="c-tab-panel">
+        <div style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:10px; padding:16px 18px; margin-bottom:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+            <div>
+              <h4 style="margin:0 0 3px; font-size:15px; color:#0f172a; font-weight:800;">Add Constraints in Plain English (AI-Powered)</h4>
+              <p style="margin:0; font-size:12.5px; color:#64748b;">Type 1, 2, 3, or more constraints below (one per line or numbered). AI reads your text, maps faculty/courses/rooms/times, and checks CP-SAT feasibility.</p>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span id="dcAiStatusBadge" class="badge" style="background:#e0f2fe; color:#0369a1; font-size:11px; font-weight:700; padding:4px 10px; border-radius:12px;">Checking AI...</span>
+              <button type="button" id="dcToggleAiCfgBtn" class="secondary" style="font-size:11.5px; padding:4px 10px; border-radius:6px; cursor:pointer;">AI Key / Provider</button>
+            </div>
+          </div>
+
+          <!-- Optional AI Provider / Key Drawer -->
+          <div id="dcAiConfigDrawer" style="display:none; background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-bottom:12px;">
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12px;">
+              <label style="font-weight:700; color:#334155;">Provider:</label>
+              <select id="dcAiProviderSelect" style="padding:5px 8px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px;">
+                <option value="">Auto (Env Key or Smart NLP)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="openai">OpenAI</option>
+                <option value="local_nlp">Offline Smart NLP</option>
+              </select>
+              <label style="font-weight:700; color:#334155;">API Key (optional session override):</label>
+              <input type="password" id="dcAiApiKeyInput" placeholder="Paste Gemini / Claude / OpenAI key..." style="flex:1; min-width:200px; padding:5px 8px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px;">
+            </div>
+          </div>
+
+          <!-- File Upload Dropzone (Word .docx/.doc, PDF, Excel, CSV, TXT, Images, etc.) -->
+          <div id="dcDropZone" style="border:1.5px dashed #60a5fa; border-radius:8px; background:#eff6ff; padding:12px 14px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; cursor:pointer; transition:background 0.15s ease, border-color 0.15s ease;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <div>
+                <div style="font-size:12.5px; font-weight:700; color:#1e3a8a;">Upload a Constraint Document (Word .docx/.doc, PDF, Excel, CSV, TXT, Image, or any file)</div>
+                <div id="dcFileStatusText" style="font-size:11.5px; color:#3b82f6;">Drag &amp; drop a file here or click to browse — AI will extract and parse all constraints automatically</div>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <input type="file" id="dcFileInput" style="display:none;">
+              <button type="button" id="dcBrowseFileBtn" class="secondary" style="font-size:12px; padding:6px 12px; border-radius:6px; font-weight:700; cursor:pointer; background:#fff; border:1px solid #93c5fd; color:#1e40af;">Choose File</button>
+              <button type="button" id="dcUploadDirectBtn" style="display:none; font-size:12px; padding:6px 12px; border-radius:6px; font-weight:700; cursor:pointer; background:#0f766e; color:#fff; border:none;">Upload &amp; Include</button>
+            </div>
+          </div>
+
+          <textarea id="dcTextarea" rows="5" placeholder="Type your constraints here (multiple constraints supported, one per line):&#10;1. Prof. NM should not have any classes on Friday afternoon after 2 PM&#10;2. Schedule DS theory lectures in the morning before 12 PM&#10;3. Lab L2 is unavailable on Wednesday from 10 AM to 1 PM&#10;4. Prefer no classes for TY D1 after 4 PM" style="width:100%; box-sizing:border-box; padding:12px 14px; border-radius:8px; border:1.5px solid #94a3b8; font-size:13px; line-height:1.5; font-family:inherit; background:#fff; color:#0f172a; resize:vertical;"></textarea>
+
+          <!-- Quick Example Chips -->
+          <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:8px; margin-bottom:12px;">
+            <span style="font-size:11.5px; font-weight:700; color:#64748b;">Examples:</span>
+            <button type="button" class="preset-chip dc-example-chip" data-text="Prof. NM should not have any classes on Friday afternoon after 2 PM" style="font-size:11px; padding:3px 9px; border-radius:12px; border:1px solid #cbd5e1; background:#fff; cursor:pointer;">Faculty unavailability</button>
+            <button type="button" class="preset-chip dc-example-chip" data-text="Schedule all DS theory lectures before 12 PM" style="font-size:11px; padding:3px 9px; border-radius:12px; border:1px solid #cbd5e1; background:#fff; cursor:pointer;">Course morning window</button>
+            <button type="button" class="preset-chip dc-example-chip" data-text="No labs on Friday for SY" style="font-size:11px; padding:3px 9px; border-radius:12px; border:1px solid #cbd5e1; background:#fff; cursor:pointer;">No SY labs Friday</button>
+            <button type="button" class="preset-chip dc-example-chip" data-text="Lab L2 is unavailable on Wednesday 10:00 to 13:00" style="font-size:11px; padding:3px 9px; border-radius:12px; border:1px solid #cbd5e1; background:#fff; cursor:pointer;">Room maintenance</button>
+            <button type="button" class="preset-chip dc-example-chip" data-text="1. Prof. NM unavailable on Friday after 2 PM&#10;2. Prefer no classes for TY D1 after 4 PM&#10;3. DS and ML-I should not have consecutive back-to-back lectures" style="font-size:11px; padding:3px 9px; border-radius:12px; border:1px solid #cbd5e1; background:#fff; cursor:pointer;">3-Constraint Bundle</button>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <label style="font-size:12px; font-weight:700; color:#334155;">Enforcement:</label>
+              <select id="dcHardnessSelect" style="padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px; font-weight:600; background:#fff;">
+                <option value="auto" selected>Auto-detect by AI (Recommended)</option>
+                <option value="hard">Hard Constraint (Must Satisfy)</option>
+                <option value="soft">Soft Preference (Penalize Violation)</option>
+              </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button type="button" id="dcParsePreviewBtn" class="secondary" style="padding:8px 14px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer;">AI Parse &amp; Preview</button>
+              <button type="button" id="dcParseAndAddBtn" style="background:linear-gradient(135deg, #0f766e, #0d9488); color:#fff; border:none; padding:8px 16px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer; box-shadow:0 2px 8px rgba(13,148,136,0.25);">AI Read &amp; Include in Timetable</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Preview Panel -->
+        <div id="dcPreviewPanel" style="display:none; background:#fff; border:1.5px solid #93c5fd; border-radius:10px; padding:14px 16px; margin-bottom:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <strong style="font-size:13.5px; color:#1e40af;">AI Interpretation Preview</strong>
+              <span id="dcPreviewEngineTag" style="margin-left:8px; font-size:11px; color:#475569;"></span>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" id="dcDismissPreviewBtn" class="secondary" style="font-size:11.5px; padding:5px 10px; border-radius:6px; cursor:pointer;">Cancel</button>
+              <button type="button" id="dcConfirmSaveBtn" style="background:#003877; color:#fff; border:none; font-size:12px; font-weight:700; padding:6px 14px; border-radius:6px; cursor:pointer;">Include These Constraints</button>
+            </div>
+          </div>
+          <div id="dcFeasibilityBanner" style="display:none; padding:8px 12px; border-radius:6px; font-size:12px; margin-bottom:10px;"></div>
+          <div id="dcWarningsList" style="display:none; padding:8px 12px; border-radius:6px; background:#fef3c7; color:#92400e; font-size:12px; margin-bottom:10px;"></div>
+          <div id="dcPreviewItems" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <!-- Active Saved Dynamic Constraints -->
+        <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:14px 16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <h4 style="margin:0; font-size:14px; color:#0f172a;">Active Custom Timetable Constraints (<span id="dcActiveCount">0</span>)</h4>
+              <p style="margin:2px 0 0; font-size:11.5px; color:#64748b;">Enabled rules below are automatically enforced by CP-SAT and scored in every timetable generation run.</p>
+            </div>
+            <button type="button" id="dcClearAllBtn" class="action-btn-del" style="font-size:11.5px; padding:5px 10px; display:none;">Clear All</button>
+          </div>
+          <div id="dcActiveList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+      </div>
+
       <!-- Tab 1: Year Shifts & Global Rules -->
-      <div id="cTabContentShifts" class="c-tab-panel">
+      <div id="cTabContentShifts" class="c-tab-panel" style="display:none;">
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:14px;">
           <h4 style="margin:0 0 8px; font-size:14px; color:#0f172a;">Global Institutional Parameters</h4>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
@@ -1382,6 +1510,6 @@
   </section>
 </main>
 
-<script src="/static/platform.js?v=20261107_1794000129"></script>
+<script src="/static/platform.js?v=20261211_ai_constraints_upload"></script>
 </body>
 </html>

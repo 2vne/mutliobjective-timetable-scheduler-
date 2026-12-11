@@ -79,6 +79,7 @@ class GenerateRequest(BaseModel):
     optimization_mode: str = "baseline"
     num_candidates: int = 1
     visiting_faculty_overrides: list[VisitingFacultyOverride] | None = None
+    extra_constraints_text: Optional[str] = None
 
 
 class CompareRequest(BaseModel):
@@ -86,6 +87,7 @@ class CompareRequest(BaseModel):
     label: str = ""
     branch_ids: list[int] | None = None
     solvers: list[str] | None = None
+    extra_constraints_text: Optional[str] = None
 
 
 @router.post("/runs")
@@ -128,6 +130,18 @@ def generate(
     problem, issues = readiness(session, body.branch_ids, qualify_ids=qualify_ids)
     if problem is None or issues:
         raise HTTPException(status_code=400, detail=issues)
+
+    # Include any ad-hoc natural-language constraints typed inline on the generate request
+    if body.extra_constraints_text and body.extra_constraints_text.strip():
+        from engine.llm_constraints import parse_constraints_with_ai
+        parsed = parse_constraints_with_ai(
+            body.extra_constraints_text,
+            problem=problem,
+            check_feasibility=False,
+        )
+        inline_rules = parsed.get("constraints") or []
+        if inline_rules:
+            problem.dynamic_constraints = list(problem.dynamic_constraints or []) + inline_rules
 
     covered = body.branch_ids if body.branch_ids is not None else [
         b.id for b in session.exec(select(Branch)).all()
@@ -211,6 +225,18 @@ def compare(body: CompareRequest, session: Session = Depends(get_session), _=Dep
     problem, issues = readiness(session, body.branch_ids, qualify_ids=qualify_ids)
     if problem is None or issues:
         raise HTTPException(status_code=400, detail=issues)
+
+    # Include any ad-hoc natural-language constraints typed inline on the generate request
+    if body.extra_constraints_text and body.extra_constraints_text.strip():
+        from engine.llm_constraints import parse_constraints_with_ai
+        parsed = parse_constraints_with_ai(
+            body.extra_constraints_text,
+            problem=problem,
+            check_feasibility=False,
+        )
+        inline_rules = parsed.get("constraints") or []
+        if inline_rules:
+            problem.dynamic_constraints = list(problem.dynamic_constraints or []) + inline_rules
     division_meta = build_division_meta(session, body.branch_ids, qualify_ids=qualify_ids)
 
     solvers = body.solvers or ["pipeline", "cpsat", "greedy"]
